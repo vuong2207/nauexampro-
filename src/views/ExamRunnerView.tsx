@@ -31,9 +31,17 @@ export function ExamRunnerView({ attemptId, onSubmitted, onExit }: ExamRunnerVie
   const [submitting, setSubmitting] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(() =>
+    typeof document !== 'undefined' ? Boolean(document.fullscreenElement) : false
+  );
 
   const startedAtMsRef = useRef<number>(Date.now());
   const submittedRef = useRef<boolean>(false);
+  const exitingRef = useRef<boolean>(false);
+  const wasFullscreenRef = useRef<boolean>(
+    typeof document !== 'undefined' ? Boolean(document.fullscreenElement) : false
+  );
+  const autoFullscreenTriedRef = useRef<boolean>(false);
   const lastViolationTsRef = useRef<number>(0);
 
   useEffect(() => {
@@ -80,6 +88,7 @@ export function ExamRunnerView({ attemptId, onSubmitted, onExit }: ExamRunnerVie
   const handleFinalSubmit = useCallback(async () => {
     if (submittedRef.current) return;
     submittedRef.current = true;
+    exitingRef.current = true;
     setSubmitting(true);
     const elapsedSeconds = Math.max(1, Math.round((Date.now() - startedAtMsRef.current) / 1000));
     try {
@@ -93,9 +102,31 @@ export function ExamRunnerView({ attemptId, onSubmitted, onExit }: ExamRunnerVie
       onSubmitted(attemptId);
     } catch {
       submittedRef.current = false;
+      exitingRef.current = false;
       setSubmitting(false);
     }
   }, [answers, attemptId, onSubmitted]);
+
+  const enterFullscreen = useCallback(() => {
+    const el = document.documentElement;
+    if (!el.requestFullscreen || document.fullscreenElement) return;
+    el.requestFullscreen()
+      .then(() => {
+        wasFullscreenRef.current = true;
+        setIsFullscreen(true);
+      })
+      .catch(() => {
+        setIsFullscreen(Boolean(document.fullscreenElement));
+      });
+  }, []);
+
+  const handleTempExit = useCallback(() => {
+    exitingRef.current = true;
+    if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+    }
+    onExit();
+  }, [onExit]);
 
   // Countdown timer
   useEffect(() => {
@@ -150,6 +181,16 @@ export function ExamRunnerView({ attemptId, onSubmitted, onExit }: ExamRunnerVie
   useEffect(() => {
     if (!attempt || loading) return;
 
+    if (!autoFullscreenTriedRef.current) {
+      autoFullscreenTriedRef.current = true;
+      if (document.fullscreenElement) {
+        wasFullscreenRef.current = true;
+        setIsFullscreen(true);
+      } else {
+        enterFullscreen();
+      }
+    }
+
     const onVisibility = () => {
       if (document.hidden) {
         recordViolation('TAB_SWITCH', 'Phát hiện chuyển sang tab hoặc ứng dụng khác.');
@@ -177,7 +218,11 @@ export function ExamRunnerView({ attemptId, onSubmitted, onExit }: ExamRunnerVie
       }
     };
     const onFullscreenChange = () => {
-      if (!document.fullscreenElement) {
+      const active = Boolean(document.fullscreenElement);
+      setIsFullscreen(active);
+      if (active) {
+        wasFullscreenRef.current = true;
+      } else if (wasFullscreenRef.current && !exitingRef.current && !submittedRef.current) {
         recordViolation('EXIT_FULLSCREEN', 'Bạn đã thoát khỏi chế độ toàn màn hình.');
       }
     };
@@ -201,7 +246,7 @@ export function ExamRunnerView({ attemptId, onSubmitted, onExit }: ExamRunnerVie
       window.removeEventListener('keydown', onKeyDown);
       document.removeEventListener('fullscreenchange', onFullscreenChange);
     };
-  }, [attempt, loading, recordViolation]);
+  }, [attempt, loading, recordViolation, enterFullscreen]);
 
   async function saveAnswer(questionId: number, value: string | string[], isFlag?: boolean) {
     const nextFlag = isFlag !== undefined ? isFlag : Boolean(flagged[questionId]);
@@ -268,12 +313,16 @@ export function ExamRunnerView({ attemptId, onSubmitted, onExit }: ExamRunnerVie
 
             <button
               type="button"
-              onClick={() => document.documentElement.requestFullscreen?.().catch(() => {})}
-              aria-label="Bật toàn màn hình"
-              className="hidden sm:inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              onClick={enterFullscreen}
+              aria-label={isFullscreen ? 'Đang ở chế độ toàn màn hình' : 'Bật toàn màn hình'}
+              className={`hidden sm:inline-flex h-10 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium ${
+                isFullscreen
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                  : 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
+              }`}
             >
               <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Toàn màn hình</span>
+              <span>{isFullscreen ? 'Đang toàn màn hình' : 'Bật toàn màn hình'}</span>
             </button>
 
             <button
@@ -289,6 +338,24 @@ export function ExamRunnerView({ attemptId, onSubmitted, onExit }: ExamRunnerVie
       </header>
 
       <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
+        {!isFullscreen && (
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950">
+            <div className="flex items-center gap-2.5">
+              <Maximize2 className="h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
+              <span>
+                Phòng thi trực tuyến hoạt động ở <strong>chế độ toàn màn hình</strong> để đảm bảo công bằng.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={enterFullscreen}
+              className="rounded-lg bg-[#B11116] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#8F0D12] whitespace-nowrap"
+            >
+              Bật toàn màn hình ngay
+            </button>
+          </div>
+        )}
+
         {warningBanner && (
           <div
             role="alert"
@@ -497,7 +564,7 @@ export function ExamRunnerView({ attemptId, onSubmitted, onExit }: ExamRunnerVie
               </p>
               <button
                 type="button"
-                onClick={onExit}
+                onClick={handleTempExit}
                 className="mt-4 w-full rounded-lg border border-slate-200 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50"
               >
                 Tạm thoát về trang chủ (lưu bài dở)

@@ -26,6 +26,10 @@ import {
   type AuthedRequest,
 } from './auth.ts';
 import { createNotification, db, writeAuditLog } from './db.ts';
+import {
+  extractExamFromUploadedFile,
+  generateSampleExamDocxBuffer,
+} from './wordImport.ts';
 
 export const apiRouter = Router();
 
@@ -605,6 +609,189 @@ apiRouter.get('/exams', requireAuth, (req: AuthedRequest, res) => {
   });
 });
 
+function insertExamWithQuestions(params: {
+  userId: number;
+  userEmail: string;
+  title: string;
+  description: string;
+  classId: number;
+  examType: ExamType;
+  durationMinutes: number;
+  passScore: number;
+  maxAttempts: number;
+  shuffleQuestions: number;
+  shuffleOptions: number;
+  maxViolations: number;
+  isPublished: number;
+  questions: Array<Record<string, unknown>>;
+  auditAction?: string;
+  auditPrefix?: string;
+}): number {
+  const examRes = db
+    .prepare(
+      `INSERT INTO exams (title, description, class_id, teacher_id, exam_type, duration_minutes, pass_score, max_attempts, shuffle_questions, shuffle_options, max_violations, is_published)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .run(
+      params.title,
+      params.description,
+      params.classId,
+      params.userId,
+      params.examType,
+      params.durationMinutes,
+      params.passScore,
+      params.maxAttempts,
+      params.shuffleQuestions,
+      params.shuffleOptions,
+      params.maxViolations,
+      params.isPublished
+    );
+
+  const examId = Number(examRes.lastInsertRowid);
+  const insertQ = db.prepare(
+    `INSERT INTO questions (exam_id, order_index, type, prompt, options_json, correct_answer_json, points, explanation)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  );
+
+  params.questions.forEach((q: Record<string, unknown>, idx: number) => {
+    const qType = String(q.type ?? 'SINGLE_CHOICE') as QuestionType;
+    const prompt = String(q.prompt ?? '').trim();
+    const options = Array.isArray(q.options) ? q.options : [];
+    const correctAnswer = q.correctAnswer ?? '';
+    const points = Math.max(0.25, Number(q.points ?? 1));
+    const explanation = String(q.explanation ?? '').trim();
+
+    insertQ.run(
+      examId,
+      idx + 1,
+      qType,
+      prompt,
+      JSON.stringify(options),
+      JSON.stringify(correctAnswer),
+      points,
+      explanation
+    );
+  });
+
+  writeAuditLog(
+    params.userId,
+    params.userEmail,
+    params.auditAction ?? 'CREATE_EXAM',
+    'EXAM',
+    examId,
+    `${params.auditPrefix ?? 'Tạo đề thi'} "${params.title}" (${params.questions.length} câu)`
+  );
+
+  return examId;
+}
+
+apiRouter.get('/exams/word-template', requireAuth, async (_req: AuthedRequest, res) => {
+  try {
+    const buffer = await generateSampleExamDocxBuffer();
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    );
+    res.setHeader('Content-Disposition', 'attachment; filename="de_thi_mau_NAU_ExamPro.docx"');
+    return res.send(buffer);
+  } catch {
+    return res.status(500).json({ error: 'Không thể tạo file Word mẫu.' });
+  }
+});
+
+apiRouter.post('/exams/import-word', requireAuth, requireRole('ADMIN', 'TEACHER'), async (req: AuthedRequest, res) => {
+  const user = req.authUser!;
+  const fileName = String(req.body?.fileName ?? '').trim();
+  const rawBase64 = String(req.body?.fileBase64 ?? '').trim();
+  const autoCreate = Boolean(req.body?.autoCreate);
+  const classId = Number(req.body?.classId);
+
+  if (!fileName || !rawBase64) {
+    return res.status(400).json({ error: 'Vui lòng chọn file Word (.docx) cần nhập.' });
+  }
+
+  const cleanBase64 = rawBase64.includes(',') ? rawBase64.split(',').pop() ?? '' : rawBase64;
+  let buffer: Buffer;
+  try {
+    buffer = Buffer.from(cleanBase64, 'base64');
+  } catch {
+    return res.status(400).json({ error: 'Dữ liệu file tải lên không hợp lệ.' });
+  }
+
+  if (buffer.length === 0) {
+    return res.status(400).json({ error: 'File tải lên bị rỗng.' });
+  }
+  if (buffer.length > 10 * 1024 * 1024) {
+    return res.status(400).json({ error: 'Kích thước file vượt quá giới hạn 10MB.' });
+  }
+
+  try {
+    const parsed = await extractExamFromUploadedFile(fileName, buffer);
+    const titleOverride = String(req.body?.titleOverride ?? '').trim();
+    if (titleOverride) parsed.title = titleOverride;
+    if (req.body?.durationMinutes !== undefined && Number(req.body.durationMinutes) >= 5) {
+      parsed.durationMinutes = Math.max(5, Number(req.body.durationMinutes));
+    }
+    if (req.body?.passScore !== undefined && Number.isFinite(Number(req.body.passScore))) {
+      parsed.passScore = Math.max(0, Math.min(10, Number(req.body.passScore)));
+    }
+
+    const totalPoints = round2(parsed.questions.reduce((sum, q) => sum + Number(q.points), 0));
+
+    if (!autoCreate) {
+      return res.json({
+        parsed,
+        questionCount: parsed.questions.length,
+        totalPoints,
+      });
+    }
+
+    if (!classId) {
+      return res.status(400).json({ error: 'Vui lòng chọn lớp học phần để tự động tạo đề thi.' });
+    }
+    const targetClass = db.prepare(`SELECT id FROM classes WHERE id = ?`).get(classId);
+    if (!targetClass) {
+      return res.status(400).json({ error: 'Lớp học phần được chọn không tồn tại.' });
+    }
+
+    const maxAttempts = Math.max(1, Number(req.body?.maxAttempts ?? 2));
+    const maxViolations = Math.max(1, Number(req.body?.maxViolations ?? 3));
+    const shuffleQuestions = req.body?.shuffleQuestions !== false ? 1 : 0;
+    const shuffleOptions = req.body?.shuffleOptions !== false ? 1 : 0;
+    const isPublished = req.body?.isPublished !== false ? 1 : 0;
+
+    const examId = insertExamWithQuestions({
+      userId: user.id,
+      userEmail: user.email,
+      title: parsed.title,
+      description: parsed.description,
+      classId,
+      examType: parsed.examType,
+      durationMinutes: parsed.durationMinutes,
+      passScore: parsed.passScore,
+      maxAttempts,
+      shuffleQuestions,
+      shuffleOptions,
+      maxViolations,
+      isPublished,
+      questions: parsed.questions as unknown as Array<Record<string, unknown>>,
+      auditAction: 'IMPORT_WORD_EXAM',
+      auditPrefix: `Tạo đề thi từ Word (${fileName})`,
+    });
+
+    return res.status(201).json({
+      createdExamId: examId,
+      parsed,
+      questionCount: parsed.questions.length,
+      totalPoints,
+    });
+  } catch (err) {
+    return res.status(400).json({
+      error: err instanceof Error ? err.message : 'Không thể đọc và tạo đề thi từ file Word.',
+    });
+  }
+});
+
 apiRouter.post('/exams', requireAuth, requireRole('ADMIN', 'TEACHER'), (req: AuthedRequest, res) => {
   const user = req.authUser!;
   const title = String(req.body?.title ?? '').trim();
@@ -636,53 +823,23 @@ apiRouter.post('/exams', requireAuth, requireRole('ADMIN', 'TEACHER'), (req: Aut
     }
   }
 
-  const examRes = db
-    .prepare(
-      `INSERT INTO exams (title, description, class_id, teacher_id, exam_type, duration_minutes, pass_score, max_attempts, shuffle_questions, shuffle_options, max_violations, is_published)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    )
-    .run(
-      title,
-      description,
-      classId,
-      user.id,
-      examType,
-      durationMinutes,
-      passScore,
-      maxAttempts,
-      shuffleQuestions,
-      shuffleOptions,
-      maxViolations,
-      isPublished
-    );
-
-  const examId = Number(examRes.lastInsertRowid);
-  const insertQ = db.prepare(
-    `INSERT INTO questions (exam_id, order_index, type, prompt, options_json, correct_answer_json, points, explanation)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-  );
-
-  questions.forEach((q: Record<string, unknown>, idx: number) => {
-    const qType = String(q.type ?? 'SINGLE_CHOICE') as QuestionType;
-    const prompt = String(q.prompt ?? '').trim();
-    const options = Array.isArray(q.options) ? q.options : [];
-    const correctAnswer = q.correctAnswer ?? '';
-    const points = Math.max(0.25, Number(q.points ?? 1));
-    const explanation = String(q.explanation ?? '').trim();
-
-    insertQ.run(
-      examId,
-      idx + 1,
-      qType,
-      prompt,
-      JSON.stringify(options),
-      JSON.stringify(correctAnswer),
-      points,
-      explanation
-    );
+  const examId = insertExamWithQuestions({
+    userId: user.id,
+    userEmail: user.email,
+    title,
+    description,
+    classId,
+    examType,
+    durationMinutes,
+    passScore,
+    maxAttempts,
+    shuffleQuestions,
+    shuffleOptions,
+    maxViolations,
+    isPublished,
+    questions,
   });
 
-  writeAuditLog(user.id, user.email, 'CREATE_EXAM', 'EXAM', examId, `Tạo đề thi "${title}" (${questions.length} câu)`);
   return res.status(201).json({ id: examId });
 });
 

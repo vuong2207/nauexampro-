@@ -5,6 +5,31 @@ export function setAuthToken(token: string | null) {
   memoryAuthToken = token;
 }
 
+export async function downloadAuthenticatedFile(path: string, fallbackFileName: string) {
+  const headers = new Headers();
+  headers.set('X-Requested-With', 'NAU-ExamPro');
+  if (memoryAuthToken) {
+    headers.set('Authorization', `Bearer ${memoryAuthToken}`);
+  }
+  const res = await fetch(path, {
+    method: 'GET',
+    headers,
+    credentials: 'include',
+  });
+  if (!res.ok) {
+    throw new ApiError(`Không thể tải file (${res.status})`, res.status);
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fallbackFileName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
 export function setUnauthorizedHandler(handler: (() => void) | null) {
   unauthorizedHandler = handler;
 }
