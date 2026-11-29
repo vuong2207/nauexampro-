@@ -9,32 +9,11 @@ interface AuthScreenProps {
   sessionNotice?: string;
 }
 
-const DEMO_ACCOUNTS = [
-  {
-    label: 'Quản trị viên',
-    email: 'admin@nau.edu.vn',
-    password: 'Admin@123',
-    note: 'Quản lý hệ thống & người dùng',
-  },
-  {
-    label: 'Giảng viên',
-    email: 'teacher@nau.edu.vn',
-    password: 'Teacher@123',
-    note: 'Tạo đề, chấm tự luận & lớp học',
-  },
-  {
-    label: 'Học viên',
-    email: 'student@nau.edu.vn',
-    password: 'Student@123',
-    note: 'Làm bài thi, xem điểm & học nhóm',
-  },
-];
-
 export function AuthScreen({ onAuthenticated, sessionNotice }: AuthScreenProps) {
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [name, setName] = useState('');
-  const [email, setEmail] = useState('student@nau.edu.vn');
-  const [password, setPassword] = useState('Student@123');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [studentCode, setStudentCode] = useState('');
   const [department, setDepartment] = useState('Khoa Công nghệ Thông tin');
   const [loading, setLoading] = useState(false);
@@ -67,16 +46,19 @@ export function AuthScreen({ onAuthenticated, sessionNotice }: AuthScreenProps) 
     }
   }
 
-  function applyDemo(demoEmail: string, demoPassword: string) {
-    setMode('login');
-    setEmail(demoEmail);
-    setPassword(demoPassword);
-    setError('');
-  }
-
   return (
-    <div className="min-h-screen bg-white text-slate-900 flex flex-col">
-      <header className="border-b border-slate-200 bg-white">
+    <div className="relative min-h-screen overflow-hidden bg-slate-50 text-slate-900 flex flex-col">
+      {/* Crisp NAU campus theme backdrop */}
+      <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden" aria-hidden="true">
+        <img
+          src="/assets/aistudio/1_90fe084c.png"
+          alt=""
+          className="h-full w-full object-cover object-center opacity-90"
+        />
+        <div className="absolute inset-0 bg-gradient-to-br from-white/35 via-white/15 to-slate-900/15" />
+      </div>
+
+      <header className="relative z-10 border-b border-slate-200/80 bg-white/90 backdrop-blur-md">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-8 px-4 py-3.5 sm:px-6">
           <div className="flex items-center gap-3 whitespace-nowrap shrink-0">
             <img
@@ -95,8 +77,8 @@ export function AuthScreen({ onAuthenticated, sessionNotice }: AuthScreenProps) 
         </div>
       </header>
 
-      <main className="mx-auto grid w-full max-w-6xl flex-1 items-stretch gap-8 px-4 py-8 sm:px-6 lg:grid-cols-12 lg:py-12">
-        <section className="flex flex-col justify-between rounded-2xl bg-[#B11116] p-8 text-white lg:col-span-6 lg:p-10">
+      <main className="relative z-10 mx-auto grid w-full max-w-6xl flex-1 items-center gap-8 px-4 py-8 sm:px-6 lg:grid-cols-12 lg:py-12">
+        <section className="flex flex-col justify-between rounded-2xl bg-[#B11116]/95 p-8 text-white shadow-2xl shadow-slate-900/20 backdrop-blur-sm lg:col-span-6 lg:p-10">
           <div>
             <p className="text-sm font-medium text-red-100">
               Trường Đại học Nghệ An · Hệ thống Khảo thí Trực tuyến
@@ -129,7 +111,7 @@ export function AuthScreen({ onAuthenticated, sessionNotice }: AuthScreenProps) 
           </div>
         </section>
 
-        <section className="flex flex-col justify-center rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 lg:col-span-6">
+        <section className="flex flex-col justify-center rounded-2xl border border-white/80 bg-white/92 p-6 shadow-2xl shadow-slate-900/15 backdrop-blur-md sm:p-8 lg:col-span-6">
           <div className="flex items-center justify-between gap-4">
             <h2 className="font-display text-2xl font-bold text-slate-900">
               {mode === 'login' ? 'Đăng nhập hệ thống' : 'Đăng ký học viên'}
@@ -270,35 +252,6 @@ export function AuthScreen({ onAuthenticated, sessionNotice }: AuthScreenProps) 
               )}
             </button>
           </form>
-
-          <div className="mt-7 border-t border-slate-200 pt-5">
-            <p className="text-xs font-semibold text-slate-500">
-              Tài khoản dùng thử nhanh (nhấp để điền thông tin):
-            </p>
-            <div className="mt-3 grid gap-2.5 sm:grid-cols-3">
-              {DEMO_ACCOUNTS.map((acc) => {
-                const isSelected = email === acc.email;
-                return (
-                  <button
-                    key={acc.email}
-                    type="button"
-                    onClick={() => applyDemo(acc.email, acc.password)}
-                    className={`rounded-lg border p-3 text-left transition-colors min-h-[44px] ${
-                      isSelected
-                        ? 'border-[#B11116] bg-[#FEF2F2]'
-                        : 'border-slate-200 bg-slate-50 hover:border-slate-300 hover:bg-white'
-                    }`}
-                  >
-                    <p className="text-xs font-bold text-slate-900">{acc.label}</p>
-                    <p className="mt-0.5 truncate font-mono-num text-[11px] text-slate-600">
-                      {acc.email}
-                    </p>
-                    <p className="mt-1 text-[11px] text-slate-500">{acc.note}</p>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
         </section>
       </main>
     </div>
