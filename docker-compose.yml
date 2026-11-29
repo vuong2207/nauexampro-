@@ -1,0 +1,30 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: nau_exampro
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_in_production}
+      POSTGRES_DB: nau_exampro
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+
+  web:
+    build:
+      context: .
+      target: runner
+    restart: unless-stopped
+    depends_on:
+      - postgres
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DATABASE_URL: postgresql://nau_exampro:${POSTGRES_PASSWORD:-change_me_in_production}@postgres:5432/nau_exampro
+      JWT_SECRET: ${JWT_SECRET:-replace_with_32_char_secret}
+    ports:
+      - "3000:3000"
+
+volumes:
+  pgdata:

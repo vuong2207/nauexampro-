@@ -1,0 +1,8 @@
+{
+  "name": "NAU ExamPro",
+  "description": "Nền tảng thi trắc nghiệm & tự luận trực tuyến của Trường Đại học Nghệ An (NAU).",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

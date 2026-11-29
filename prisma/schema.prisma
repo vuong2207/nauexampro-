@@ -1,0 +1,222 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  ADMIN
+  TEACHER
+  STUDENT
+}
+
+enum ExamType {
+  MCQ
+  ESSAY
+  MIXED
+}
+
+enum QuestionType {
+  SINGLE_CHOICE
+  MULTI_CHOICE
+  TRUE_FALSE
+  ESSAY
+}
+
+enum AttemptStatus {
+  IN_PROGRESS
+  SUBMITTED
+  GRADED
+  PUBLISHED
+}
+
+enum CalendarEventType {
+  CLASS
+  EXAM
+  REVIEW
+  EVENT
+}
+
+model User {
+  id           Int      @id @default(autoincrement())
+  name         String
+  email        String   @unique
+  passwordHash String   @map("password_hash")
+  role         UserRole @default(STUDENT)
+  studentCode  String?  @map("student_code")
+  department   String?
+  phone        String?
+  bio          String?
+  isLocked     Boolean  @default(false) @map("is_locked")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  classesTaught Class[]               @relation("ClassTeacher")
+  enrollments   ClassEnrollment[]
+  examsCreated  Exam[]                @relation("ExamTeacher")
+  attempts      ExamAttempt[]
+  assignments   Assignment[]
+  submissions   AssignmentSubmission[]
+  notifications Notification[]
+
+  @@map("users")
+}
+
+model Class {
+  id          Int      @id @default(autoincrement())
+  code        String   @unique
+  name        String
+  description String   @default("")
+  color       String   @default("#B11116")
+  semester    String   @default("HK1 2026-2027")
+  teacherId   Int      @map("teacher_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  teacher     User              @relation("ClassTeacher", fields: [teacherId], references: [id])
+  enrollments ClassEnrollment[]
+  exams       Exam[]
+  assignments Assignment[]
+
+  @@map("classes")
+}
+
+model ClassEnrollment {
+  id         Int      @id @default(autoincrement())
+  classId    Int      @map("class_id")
+  studentId  Int      @map("student_id")
+  enrolledAt DateTime @default(now()) @map("enrolled_at")
+
+  class   Class @relation(fields: [classId], references: [id], onDelete: Cascade)
+  student User  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@unique([classId, studentId])
+  @@map("class_enrollments")
+}
+
+model Exam {
+  id               Int      @id @default(autoincrement())
+  title            String
+  description      String   @default("")
+  classId          Int      @map("class_id")
+  teacherId        Int      @map("teacher_id")
+  examType         ExamType @default(MIXED) @map("exam_type")
+  durationMinutes  Int      @default(45) @map("duration_minutes")
+  passScore        Float    @default(5.0) @map("pass_score")
+  maxAttempts      Int      @default(2) @map("max_attempts")
+  shuffleQuestions Boolean  @default(true) @map("shuffle_questions")
+  shuffleOptions   Boolean  @default(true) @map("shuffle_options")
+  maxViolations    Int      @default(3) @map("max_violations")
+  isPublished      Boolean  @default(true) @map("is_published")
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  class     Class         @relation(fields: [classId], references: [id], onDelete: Cascade)
+  teacher   User          @relation("ExamTeacher", fields: [teacherId], references: [id])
+  questions Question[]
+  attempts  ExamAttempt[]
+
+  @@map("exams")
+}
+
+model Question {
+  id                Int          @id @default(autoincrement())
+  examId            Int          @map("exam_id")
+  orderIndex        Int          @default(0) @map("order_index")
+  type              QuestionType
+  prompt            String
+  optionsJson       String       @default("[]") @map("options_json")
+  correctAnswerJson String       @default("\"\"") @map("correct_answer_json")
+  points            Float        @default(1.0)
+  explanation       String       @default("")
+
+  exam Exam @relation(fields: [examId], references: [id], onDelete: Cascade)
+
+  @@map("questions")
+}
+
+model ExamAttempt {
+  id                       Int           @id @default(autoincrement())
+  examId                   Int           @map("exam_id")
+  studentId                Int           @map("student_id")
+  status                   AttemptStatus @default(IN_PROGRESS)
+  startedAt                DateTime      @default(now()) @map("started_at")
+  submittedAt              DateTime?     @map("submitted_at")
+  durationSeconds          Int           @default(0) @map("duration_seconds")
+  autoScore                Float         @default(0) @map("auto_score")
+  manualScore              Float         @default(0) @map("manual_score")
+  totalScore               Float         @default(0) @map("total_score")
+  maxScore                 Float         @default(0) @map("max_score")
+  score10                  Float         @default(0) @map("score_10")
+  passed                   Boolean       @default(false)
+  violationCount           Int           @default(0) @map("violation_count")
+  autoSubmittedByViolation Boolean       @default(false) @map("auto_submitted_by_violation")
+  teacherSummaryFeedback   String        @default("") @map("teacher_summary_feedback")
+
+  exam       Exam        @relation(fields: [examId], references: [id], onDelete: Cascade)
+  student    User        @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  violations Violation[]
+
+  @@map("exam_attempts")
+}
+
+model Violation {
+  id        Int      @id @default(autoincrement())
+  attemptId Int      @map("attempt_id")
+  type      String
+  detail    String   @default("")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  attempt ExamAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+
+  @@map("violations")
+}
+
+model Assignment {
+  id          Int      @id @default(autoincrement())
+  title       String
+  description String   @default("")
+  classId     Int      @map("class_id")
+  teacherId   Int      @map("teacher_id")
+  dueAt       DateTime @map("due_at")
+  maxScore    Float    @default(10.0) @map("max_score")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  class       Class                  @relation(fields: [classId], references: [id], onDelete: Cascade)
+  teacher     User                   @relation(fields: [teacherId], references: [id])
+  submissions AssignmentSubmission[]
+
+  @@map("assignments")
+}
+
+model AssignmentSubmission {
+  id             Int       @id @default(autoincrement())
+  assignmentId   Int       @map("assignment_id")
+  studentId      Int       @map("student_id")
+  content        String
+  attachmentName String    @default("") @map("attachment_name")
+  submittedAt    DateTime  @default(now()) @map("submitted_at")
+  score          Float?
+  feedback       String    @default("")
+  gradedAt       DateTime? @map("graded_at")
+
+  assignment Assignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  student    User       @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@unique([assignmentId, studentId])
+  @@map("assignment_submissions")
+}
+
+model Notification {
+  id        Int      @id @default(autoincrement())
+  userId    Int      @map("user_id")
+  title     String
+  message   String
+  linkTab   String   @default("dashboard") @map("link_tab")
+  isRead    Boolean  @default(false) @map("is_read")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("notifications")
+}
